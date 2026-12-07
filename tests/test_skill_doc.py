@@ -32,30 +32,73 @@ class SkillDocTest(unittest.TestCase):
     def test_key_lives_in_the_work_folder_file(self):
         self.assertIn("kobo-ключ.txt", read(SKILL / "SKILL.md"))
 
-    def test_gold_standard_is_valid_form_content(self):
-        text = read(SKILL / "references/standard.md")
-        self.assertIn("2026-12-04-v4", text, "the standard's version is named")
+    def template(self, kind: str) -> dict:
+        text = read(SKILL / f"references/standard-{kind}.md")
+        self.assertIn("2026-12-07-v5", text, "the template's version is named")
         blocks = re.findall(r"```json\n(.*?)```", text, re.S)
         self.assertEqual(len(blocks), 1)
-        content = json.loads(blocks[0])
-        survey, choices = content["survey"], content["choices"]
-        self.assertEqual(len(survey), 59)
-        names = [q["name"] for q in survey]
-        self.assertEqual(len(names), len(set(names)), "technical names are unique")
-        lists = {c["list_name"] for c in choices}
-        for q in survey:
-            if q["type"].startswith("select"):
-                self.assertIn(q["select_from_list_name"], lists, q["name"])
-            for col in ("label", "hint", "constraint_message"):
-                if col in q:
-                    self.assertIn(col, content["translated"], q["name"])
-                    self.assertEqual(len(q[col]), len(content["translations"]), q["name"])
-            if "choice_filter" in q:
-                column = q["choice_filter"].split("=")[0].strip()
-                self.assertTrue(any(column in c for c in choices if c["list_name"] == q["select_from_list_name"]),
-                                q["name"])
-        for c in choices:
-            self.assertEqual(len(c["label"]), len(content["translations"]), c["name"])
+        return json.loads(blocks[0])
+
+    def test_each_template_is_valid_form_content(self):
+        for kind, size in (("gold", 59), ("silver", 10), ("bronze", 44)):
+            content = self.template(kind)
+            survey, choices = content["survey"], content["choices"]
+            self.assertEqual(len(survey), size, kind)
+            names = [q["name"] for q in survey]
+            self.assertEqual(len(names), len(set(names)), "technical names are unique")
+            lists = {c["list_name"] for c in choices}
+            for i, q in enumerate(survey):
+                self.assertNotIn("group", q["type"], "template questions stay out of groups")
+                if q["type"].startswith("select"):
+                    self.assertIn(q["select_from_list_name"], lists, q["name"])
+                for col in ("label", "hint", "constraint_message"):
+                    if col in q:
+                        self.assertIn(col, content["translated"], q["name"])
+                        self.assertEqual(len(q[col]), len(content["translations"]), q["name"])
+                if "choice_filter" in q:
+                    column = q["choice_filter"].split("=")[0].strip()
+                    self.assertTrue(any(column in c for c in choices if c["list_name"] == q["select_from_list_name"]),
+                                    q["name"])
+                for col in ("relevant", "constraint", "choice_filter"):
+                    for ref in re.findall(r"\$\{(\w+)\}", q.get(col, "")):
+                        self.assertIn(ref, names[:i], f"{kind}: {q['name']} refers to an earlier question")
+            for c in choices:
+                self.assertEqual(len(c["label"]), len(content["translations"]), c["name"])
+
+    def test_silver_and_bronze_use_the_dashboard_column_names(self):
+        place = ["oblast", "district", "hromada", "settlement"]
+        ages = {"children": ("boys_0_17", "girls_0_17"), "adults": ("men_18_59", "women_18_59"),
+                "elderly": ("men_60_plus", "women_60_plus")}
+        family = ["service_member_family", "veteran_family", "fallen_warrior_family", "missing_soldier_family",
+                  "captivity_soldier_family"]
+        event = ["event_name", "event_date", *place, "total_participants"]
+        for group, genders in ages.items():
+            own = ["idp", "disability", *(["large_family", "low_income", "orphans"] if group == "children" else []),
+                   *family]
+            event += [f"{group}_total", *genders, f"{group}_vulnerable", *(f"{group}_{x}" for x in own)]
+        event.append("comments")
+        self.assertEqual([q["name"] for q in self.template("bronze")["survey"]], event)
+        self.assertEqual([q["name"] for q in self.template("silver")["survey"]],
+                         ["reporting_start_date", "reporting_end_date", *place, "organization_full_name",
+                          "organization_type", "cso_type", "members_count"])
+        codes = lambda content, name: [c["name"] for c in content["choices"] if c["list_name"] == name]
+        self.assertEqual(codes(self.template("silver"), "organization_type"), ["state", "cso"])
+        self.assertEqual(codes(self.template("silver"), "cso_type"), ["ngo", "charitable", "religious", "other"])
+
+    def test_place_questions_are_the_same_in_all_three_templates(self):
+        levels = ("oblast", "district", "hromada", "settlement")
+        def place(kind):
+            content = self.template(kind)
+            return ([q for q in content["survey"] if q["name"] in levels],
+                    [c for c in content["choices"] if c["list_name"] in levels])
+        self.assertEqual(place("silver"), place("gold"))
+        self.assertEqual(place("bronze"), place("gold"))
+
+    def test_skill_names_the_three_kinds_and_asks_which_one(self):
+        text = read(SKILL / "SKILL.md")
+        for kind in ("Золотий — людина або домогосподарство", "Срібний — організація", "Бронзовий — масовий захід",
+                     "Яка це форма?", "Одна форма — один шаблон"):
+            self.assertIn(kind, text)
 
     def test_every_form_gets_the_same_consent_question(self):
         row = ('{"type": "acknowledge", "name": "consent", "label": ["Натискаючи тут, я даю згоду на обробку моїх '
@@ -85,10 +128,10 @@ class SkillDocTest(unittest.TestCase):
                 self.assertEqual(r["parent"], "")
             else:
                 self.assertEqual(by[r["parent"]]["level"], levels[levels.index(r["level"]) - 1], r)
-        content = json.loads(re.findall(r"```json\n(.*?)```", read(SKILL / "references/standard.md"), re.S)[0])
-        for c in content["choices"]:
-            if c["list_name"] in levels:
-                self.assertEqual(by[c["name"]]["level"], c["list_name"], "the standard's sample uses directory codes")
+        for kind in ("gold", "silver", "bronze"):
+            for c in self.template(kind)["choices"]:
+                if c["list_name"] in levels:
+                    self.assertEqual(by[c["name"]]["level"], c["list_name"], "the sample uses directory codes")
 
     def test_page_helper_reads_the_directory_from_this_repository(self):
         url = re.search(r"const GEO_URL = '([^']+)';", read(SKILL / "references/api.md")).group(1)
