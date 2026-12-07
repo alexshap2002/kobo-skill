@@ -195,6 +195,83 @@ window.kobo = (() => {
     return {status: r.status, started: filename, bytes: blob.size};
   };
 
+  // Puts the organisation's place directory into a form: the named places with their parents and everything
+  // inside them, coded with KATOTTG. Changes `content` only when every place was found exactly once.
+  // {add: true} keeps the place choices the form already has; {rows: '<csv lines>'} uses lines copied from the
+  // local geography.csv instead of downloading the directory.
+  const GEO_URL = 'https://raw.githubusercontent.com/alexshap2002/kobo-skill/main/plugins/kobo/skills/kobo/references/geography.csv';
+  const LEVELS = ['oblast', 'district', 'hromada', 'settlement'];
+  const norm = (s) => String(s).toLowerCase().replace(/['`ʼ‘]/g, '’').replace(/\s+/g, ' ').trim();
+  const directory = (text) => {
+    const rows = text.trim().split('\n').map((line) => {
+      const [level, code, parent, name, category] = line.trim().split(',');
+      return {level, code, parent, name, category};
+    }).filter((x) => LEVELS.includes(x.level));
+    return {rows, byCode: new Map(rows.map((x) => [x.code, x]))};
+  };
+  let whole = null;
+  kobo.places = async (places, content, {add = false, rows = null} = {}) => {
+    if (!rows && !whole) {
+      let r;
+      try {
+        r = await fetch(GEO_URL, {credentials: 'omit'});   // public file, never the key
+      } catch (e) {
+        r = null;
+      }
+      // The ordinary Kobo page forbids other sites; its static files do not.
+      if (!r || !r.ok) return {ok: false, why: 'довідник місць не завантажився', openPage: SITE + '/static/favicon.png'};
+      whole = directory(await r.text());
+    }
+    const geo = rows ? directory(rows) : whole;
+    const own = (content.choices || []).filter((c) => LEVELS.includes(c.list_name));
+    // Adding directory codes next to a form's home-made ones would show every place twice.
+    // Directory codes are KATOTTG (UA + 17 digits) or the directory's own CDH_… ids for the districts of Kyiv and Sevastopol.
+    if (add && (!own.length || own.some((c) => !/^(UA\d{17}|CDH_)/.test(c.name)))) return {ok: false, why: 'місця у формі не з довідника'};
+    const path = (x) => {
+      const names = [];
+      for (let p = x; p; p = geo.byCode.get(p.parent)) names.unshift(p.name);
+      return names.join(' → ');
+    };
+    const keep = new Set();
+    const missing = [];
+    const ambiguous = [];
+    for (const place of places) {
+      let hits = geo.rows.filter((x) => x.code === place || norm(x.name) === norm(place));
+      if (!hits.length) hits = geo.rows.filter((x) => x.level !== 'settlement' && norm(x.name).startsWith(norm(place) + ' '));
+      const within = (x, top) => { for (let p = geo.byCode.get(x.parent); p; p = geo.byCode.get(p.parent)) if (p === top) return true; return false; };
+      hits = hits.filter((x) => !hits.some((top) => within(x, top)));   // Київ the city, not Київ inside Київ
+      if (!hits.length) { missing.push(place); continue; }
+      if (hits.length > 1) {
+        ambiguous.push({place, options: hits.slice(0, 20).map((x) => ({code: x.code, path: path(x)}))});
+        continue;
+      }
+      for (let p = hits[0]; p; p = geo.byCode.get(p.parent)) keep.add(p.code);
+      for (let inside = new Set([hits[0].code]); inside.size;) {
+        const next = new Set();
+        for (const x of geo.rows) if (inside.has(x.parent)) { keep.add(x.code); next.add(x.code); }
+        inside = next;
+      }
+    }
+    if (missing.length || ambiguous.length) return {ok: false, missing, ambiguous};
+    const chosen = geo.rows.filter((x) => keep.has(x.code));
+    const twins = new Map();
+    for (const x of chosen) twins.set(x.parent + '|' + x.name, (twins.get(x.parent + '|' + x.name) || 0) + 1);
+    const langs = (content.translations || [null]).length;
+    const choices = chosen.map((x) => {
+      const text = twins.get(x.parent + '|' + x.name) > 1 && x.category ? `${x.name} (${x.category})` : x.name;
+      const c = {list_name: x.level, name: x.code, label: Array(langs).fill(text)};
+      if (x.level !== 'oblast') c[LEVELS[LEVELS.indexOf(x.level) - 1]] = x.parent;
+      return c;
+    });
+    const old = content.choices || [];
+    const has = new Set(old.map((c) => c.list_name + '|' + c.name));
+    const fresh = add ? choices.filter((c) => !has.has(c.list_name + '|' + c.name)) : choices;
+    content.choices = (add ? old : old.filter((c) => !LEVELS.includes(c.list_name))).concat(fresh);
+    const counts = {};
+    for (const c of fresh) counts[c.list_name] = (counts[c.list_name] || 0) + 1;
+    return {ok: true, counts};
+  };
+
   return kobo;
 })();
 ```
@@ -210,6 +287,8 @@ window.kobo = (() => {
 - **`kobo.deploy(uid)`** → розгортає форму.
 - **`kobo.wait(шлях)`** → стан вивантаження.
 - **`kobo.download(шлях, назва)`** → `{started, bytes}`. Завантаження лише запущено (розділ 8).
+- **`kobo.places(місця, content, {add, rows})`** → `{ok: true, counts}` — скільки варіантів місць вставлено
+  у `content`, або `{ok: false, …}`, і тоді `content` не змінено (розділ 3, «Місця у формі»).
 
 **Повертай собі лише потрібне.** Відбирай поля через `map`, а великі дані рахуй прямо на сторінці. Тоді
 розмова не забивається тисячами рядків, і нічого не обрізається.
@@ -262,6 +341,66 @@ return {status: r.status, uid: r.data.uid, project: (r.data.settings || {}).desc
 ```
 Якщо `project` не збігся, запиши проєкт рецептом із розділу 2. Під час створення Kobo вміст не перевіряє.
 Помилки він назве при розгортанні: відповідь 400 з поясненням. Тоді виправ вміст і розгорни ще раз.
+
+**Місця у формі.** Варіанти для `oblast`, `district`, `hromada` і `settlement` беруться лише з довідника
+організації `geography.csv`: 27 областей, 139 районів, 1 769 громад і 29 641 населений пункт, код кожного —
+КАТОТТГ. Вигадувати коди чи вписувати місця вручну не можна.
+1. Спитай працівника, де працює проєкт: які області, райони чи громади. Громада потрапляє у форму з усіма
+   своїми населеними пунктами, район — з усіма громадами, область — з усім, що в ній є. Можна назвати й
+   окреме місто чи село: тоді у форму потрапить лише воно зі своєю громадою, районом і областю.
+2. `kobo.places` працює лише на запасній сторінці: звичайна сторінка Kobo не дає завантажити довідник. Тому
+   перед ним відкрий `https://eu.kobotoolbox.org/static/favicon.png`, виконай там помічник і `kobo.connect`
+   (розділ 1). Усе інше на цій сторінці працює так само, повертатися на звичайну не треба.
+3. Вставляй місця в тому ж запуску, що й створення форми, перед `POST`. Усі місця форми передавай одним
+   викликом: він замінює всі варіанти місць у `content`.
+   ```
+   const g = await kobo.places(['Солонківська громада', 'Житомирська область'], content);
+   if (!g.ok) return g;   // форма ще не змінена
+   ```
+4. Що робити з відмовою:
+   - `missing` — такої назви в довіднику немає. Назву пиши повністю, як у довіднику: «Львівська область»,
+     «Львівський район», «Солонківська громада». Перевір написання в `references/geography.csv` і спитай
+     працівника.
+   - `ambiguous` — назва трапляється кілька разів: покажи працівнику варіанти (`path`) і передай код
+     вибраного замість назви.
+   - `why: 'довідник місць не завантажився'` — ти не на запасній сторінці (пункт 2). Якщо й на ній не
+     вийшло, передай рядки з файлу сам (пункт 6).
+5. **Пошук без Kobo.** Знайти код, громаду чи район місця можна просто у файлі `references/geography.csv`:
+   колонки `level`, `code`, `parent`, `name`, `category`; `parent` — код громади, району чи області, куди
+   входить місце. Шукай за назвою, далі йди вгору за `parent`. Сторінка Kobo, ключ і крок 5 зі `SKILL.md` для
+   такої довідки не потрібні.
+6. **Без завантаження.** Якщо довідник не завантажується, знайди у файлі рядки потрібних місць, усіх їхніх
+   населених пунктів і всіх місць вище за ними (громада, район, область) і передай їх текстом, як у файлі:
+   ```
+   const rows = `oblast,UA46000000000026241,,Львівська область,область
+   district,UA46060000000042587,UA46000000000026241,Львівський район,
+   hromada,UA46060430000091455,UA46060000000042587,Солонківська громада,
+   settlement,UA46060430070016804,UA46060430000091455,Зубра,село`;   // і решта сіл громади
+   const g = await kobo.places(['Солонківська громада'], content, {rows});
+   ```
+   Так вставляй громаду чи кілька. Цілий район чи область цим способом не передавай: це тисячі рядків.
+7. **Нове місце у формі, де вже є відповіді.** Старих варіантів не замінюй (`SKILL.md`, «Захист», п. 3):
+   додай лише нові. Спершу копія форми (розділ 9), тоді на запасній сторінці (пункт 2):
+   ```
+   const path = '/api/v2/assets/<uid>/';
+   const content = (await kobo('GET', path)).data.content;
+   const g = await kobo.places(['Пузирі'], content, {add: true});   // наявні варіанти лишаються
+   if (!g.ok) return g;
+   const r = await kobo('PATCH', path, {content});
+   return {status: r.status, added: g.counts};
+   ```
+   - Додаються лише рядки, яких у формі ще немає: саме місце, все, що в ньому, і все, що над ним.
+   - Якщо місце в довіднику одне, але не там, де чекає працівник (він каже «на Харківщині», а село є лише на
+     Полтавщині) чи не в тій області, що решта місць форми, спершу назви йому громаду, район і область і
+     спитай, чи це воно.
+   - `why: 'місця у формі не з довідника'` — це стара форма: списки місць у ній називаються інакше або
+     варіанти мають власні коди (`lvivska`, `zubra`). Тоді додай один рядок вручну в її власний список:
+     код місця — з довідника, колонки-фільтри — ті самі й з тими самими кодами, що в сусідніх рядках, підпис —
+     стільки разів, скільки у формі мов. Якщо громади, району чи області цього місця у формі ще немає, додай
+     так само і їх. Наявних кодів форми не перейменовуй: на них тримаються старі відповіді.
+     Про стандарт при цьому не питай і форму не переробляй (`SKILL.md`, «Золотий стандарт», п. 4).
+   - Додати місце — це не зміна питань стандарту: питання про відхилення від стандарту не став.
+   - Після зміни форму треба розгорнути заново (розділ 5); спитай працівника.
 
 **Копія наявної форми:** те саме тіло, але `{clone_from: '<uid>', name: 'Назва', asset_type: 'survey',
 settings: {description: project}}`.

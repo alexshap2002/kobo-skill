@@ -10,6 +10,9 @@ import threading
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
+from pathlib import Path
+
+GEOGRAPHY = Path(__file__).resolve().parents[1] / "plugins/kobo/skills/kobo/references/geography.csv"
 
 OLENA = "a" * 40
 PETRO = "b" * 40
@@ -179,6 +182,9 @@ class FakeKobo:
         self.log.append((h.command, path, body))
         if self.fail.get((h.command, path)):
             return self._send(h, self.fail[(h.command, path)].pop(0), {"detail": "fail"})
+        if path == "/geography.csv":  # stands in for the public GitHub copy of the place directory
+            self.geo_auth = h.headers.get("Authorization")
+            return self._send(h, 200, raw=GEOGRAPHY.read_bytes(), ctype="text/csv")
         auth = h.headers.get("Authorization", "")
         user = TOKENS.get(auth[len("Token "):]) if auth.startswith("Token ") else None
         if user is None:

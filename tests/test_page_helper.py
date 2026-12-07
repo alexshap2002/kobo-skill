@@ -23,6 +23,9 @@ def helper(site: str) -> str:
     code = blocks()[0]
     real = "const SITE = 'https://eu.kobotoolbox.org';"
     assert real in code
+    geo = re.search(r"const GEO_URL = '([^']+)';", code)
+    assert geo, "the helper names where the place directory lives"
+    code = code.replace(geo.group(0), f"const GEO_URL = {json.dumps(site + '/geography.csv')};")
     return code.replace(real, f"const SITE = {json.dumps(site)};")
 
 
@@ -241,6 +244,80 @@ class PageHelperTest(unittest.TestCase):
             return await kobo.deploy('aA');""")
         (call,) = self.fake.calls("PATCH", "/deployment/")
         self.assertIs(call[2]["active"], False)
+
+    def test_places_fill_the_cascade_with_directory_codes(self):
+        result = self.run_js(f"""
+            await kobo.connect({json.dumps(OLENA)});
+            const content = {{survey: [], choices: [{{list_name: 'oblast', name: 'lvivska', label: ['Львівська']}},
+                                                 {{list_name: 'needs', name: 'food', label: ['Їжа', 'Food']}}],
+                             settings: {{}}, translations: ['Українська (uk)', 'English (en)']}};
+            const missing = await kobo.places(['Неіснуюча громада'], content);
+            const twin = await kobo.places(['Михайлівка'], content);
+            const untouched = content.choices.length;
+            const ok = await kobo.places(['Солонківська'], content);
+            const by = (code) => content.choices.find((c) => c.name === code);
+            return {{missing, twin: twin.ambiguous && twin.ambiguous[0].options.length, untouched, ok,
+                     lists: [...new Set(content.choices.map((c) => c.list_name))],
+                     oblast: by('UA46000000000026241'), zubra: by('UA46060430070016804'),
+                     old: content.choices.some((c) => c.name === 'lvivska')}};""")
+        self.assertEqual(result["missing"], {"ok": False, "missing": ["Неіснуюча громада"], "ambiguous": []})
+        self.assertGreater(result["twin"], 1, "a village name shared across Ukraine is not guessed")
+        self.assertEqual(result["untouched"], 2, "a failed call leaves the form as it was")
+        self.assertEqual(result["ok"]["counts"]["oblast"], 1)
+        self.assertEqual(result["ok"]["counts"]["hromada"], 1)
+        self.assertGreater(result["ok"]["counts"]["settlement"], 5)
+        self.assertEqual(result["lists"], ["needs", "oblast", "district", "hromada", "settlement"])
+        self.assertEqual(result["oblast"]["label"], ["Львівська область", "Львівська область"], "one text per language")
+        self.assertEqual(result["zubra"]["hromada"], "UA46060430000091455", "the cascade filter is the parent code")
+        self.assertFalse(result["old"], "invented codes are replaced")
+        self.assertIsNone(self.fake.geo_auth, "the key never goes with the directory download")
+
+    def test_places_add_to_a_form_with_answers_without_touching_what_is_there(self):
+        result = self.run_js(f"""
+            await kobo.connect({json.dumps(OLENA)});
+            const content = {{survey: [], choices: [], settings: {{}}}};
+            await kobo.places(['Солонківська громада'], content);
+            const before = content.choices.length;
+            const added = await kobo.places(['Пузирі'], content, {{add: true}});
+            const again = await kobo.places(['Пузирі'], content, {{add: true}});
+            const old = {{choices: [{{list_name: 'settlement', name: 'zubra', label: ['Зубра'], hromada: 'solonka'}}]}};
+            const refused = await kobo.places(['Пузирі'], old, {{add: true}});
+            const other = {{choices: [{{list_name: 'region_list', name: 'lviv', label: ['Львівська']}}]}};
+            return {{before, after: content.choices.length, added, again, refused, kept: old.choices.length,
+                     other: await kobo.places(['Пузирі'], other, {{add: true}}),
+                     zubra: content.choices.some((c) => c.name === 'UA46060430070016804'),
+                     puzyri: content.choices.find((c) => c.name === 'UA53020150170086893')}};""")
+        self.assertEqual(result["added"], {"ok": True, "counts": {"oblast": 1, "district": 1, "hromada": 1, "settlement": 1}})
+        self.assertEqual(result["after"], result["before"] + 4)
+        self.assertTrue(result["zubra"], "the places the form had are still there")
+        self.assertEqual(result["puzyri"]["hromada"], "UA53020150000098867")
+        self.assertEqual(result["again"], {"ok": True, "counts": {}}, "nothing is added twice")
+        self.assertEqual(result["refused"], {"ok": False, "why": "місця у формі не з довідника"})
+        self.assertEqual(result["kept"], 1)
+        self.assertFalse(result["other"]["ok"], "a form with its own place lists is not given a second set")
+
+    def test_places_work_from_pasted_rows_when_the_directory_cannot_be_downloaded(self):
+        rows = ("oblast,UA46000000000026241,,Львівська область,область\\n"
+                "district,UA46060000000042587,UA46000000000026241,Львівський район,\\n"
+                "hromada,UA46060430000091455,UA46060000000042587,Солонківська громада,\\n"
+                "settlement,UA46060430070016804,UA46060430000091455,Зубра,село")
+        body = f"""
+            await kobo.connect({json.dumps(OLENA)});
+            const content = {{survey: [], choices: [], settings: {{}}}};
+            const down = await kobo.places(['Солонківська громада'], content);
+            const pasted = await kobo.places(['Солонківська громада'], content, {{rows: '{rows}'}});
+            return {{down, pasted, names: content.choices.map((c) => c.name)}};"""
+        script = (f"globalThis.window = globalThis;\nglobalThis.location = {{origin: {json.dumps(self.fake.url)}}};\n"
+                  f"{helper(self.fake.url).replace('/geography.csv', '/no-such-file.csv')}\n"
+                  f"(async () => {{ {body} }})().then(r => console.log(JSON.stringify(r)));")
+        done = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        result = json.loads(done.stdout)
+        self.assertEqual(result["down"]["why"], "довідник місць не завантажився")
+        self.assertTrue(result["down"]["openPage"].endswith("/static/favicon.png"), "says where the download works")
+        self.assertEqual(result["pasted"], {"ok": True, "counts": {"oblast": 1, "district": 1, "hromada": 1, "settlement": 1}})
+        self.assertEqual(result["names"], ["UA46000000000026241", "UA46060000000042587", "UA46060430000091455",
+                                           "UA46060430070016804"])
 
 
 if __name__ == "__main__":
