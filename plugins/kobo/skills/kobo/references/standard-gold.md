@@ -50,10 +50,10 @@
 ```json
 {
   "survey": [
-    {"type": "select_one", "select_from_list_name": "oblast", "name": "oblast", "label": ["Область"], "required": true},
-    {"type": "select_one", "select_from_list_name": "district", "name": "district", "label": ["Район"], "required": true, "choice_filter": "oblast=${oblast}"},
-    {"type": "select_one", "select_from_list_name": "hromada", "name": "hromada", "label": ["Громада"], "required": true, "choice_filter": "district=${district}"},
-    {"type": "select_one", "select_from_list_name": "settlement", "name": "settlement", "label": ["Населений пункт"], "required": true, "choice_filter": "hromada=${hromada}"},
+    {"type": "select_one", "select_from_list_name": "oblast", "name": "oblast", "label": ["Область"], "required": true, "appearance": "minimal"},
+    {"type": "select_one", "select_from_list_name": "district", "name": "district", "label": ["Район"], "required": true, "appearance": "minimal", "choice_filter": "oblast=${oblast}"},
+    {"type": "select_one", "select_from_list_name": "hromada", "name": "hromada", "label": ["Громада"], "required": true, "appearance": "minimal", "choice_filter": "district=${district}"},
+    {"type": "select_one", "select_from_list_name": "settlement", "name": "settlement", "label": ["Населений пункт"], "required": true, "appearance": "minimal", "choice_filter": "hromada=${hromada}"},
     {"type": "date", "name": "date_of_birth", "label": ["Дата народження"], "required": true},
     {"type": "select_one", "select_from_list_name": "gender", "name": "gender", "label": ["Стать"], "required": true},
     {"type": "select_one", "select_from_list_name": "yesno", "name": "military_veteran_family", "label": ["Чи є в родині військовослужбовці або ветерани?"], "required": true},

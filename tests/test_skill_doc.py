@@ -93,6 +93,8 @@ class SkillDocTest(unittest.TestCase):
                     [c for c in content["choices"] if c["list_name"] in levels])
         self.assertEqual(place("silver"), place("gold"))
         self.assertEqual(place("bronze"), place("gold"))
+        # people pick places from a dropdown, not a long column of radio buttons
+        self.assertEqual({q.get("appearance") for q in place("gold")[0]}, {"minimal"})
 
     def test_skill_names_the_three_kinds_and_asks_which_one(self):
         text = read(SKILL / "SKILL.md")
