@@ -296,6 +296,30 @@ class PageHelperTest(unittest.TestCase):
         self.assertEqual(result["kept"], 1)
         self.assertFalse(result["other"]["ok"], "a form with its own place lists is not given a second set")
 
+    def test_places_fallback_for_people_from_anywhere_only_when_asked(self):
+        result = self.run_js(f"""
+            await kobo.connect({json.dumps(OLENA)});
+            const q = (name, filter) => ({{type: 'select_one', name, select_from_list_name: name, label: [name],
+                                          required: true, ...(filter ? {{choice_filter: filter}} : {{}})}});
+            const survey = [q('oblast'), q('district', 'oblast=${{oblast}}'), q('hromada', 'district=${{district}}'),
+                            q('settlement', 'hromada=${{hromada}}'), {{type: 'text', name: 'phone', label: ['Телефон']}}];
+            const plain = {{survey: JSON.parse(JSON.stringify(survey)), choices: []}};
+            await kobo.places(['Солонківська громада'], plain);
+            const content = {{survey, choices: []}};
+            await kobo.places(['Солонківська громада'], content, {{notListed: true}});
+            const added = await kobo.places(['Пузирі'], content, {{add: true}});
+            await kobo.places(['Солонківська громада'], content, {{notListed: true}});
+            return {{plain: plain.choices.some((c) => c.name === 'not_listed') || plain.survey.length,
+                     names: content.survey.map((x) => x.name), added: added.ok,
+                     fallback: content.choices.filter((c) => c.name === 'not_listed'),
+                     relevant: content.survey.map((x) => x.relevant || '')}};""")
+        self.assertEqual(result["plain"], 5, "no fallback unless asked")
+        self.assertEqual(result["names"], ["oblast", "district", "hromada", "settlement", "place_not_listed", "phone"])
+        self.assertTrue(result["added"], "the fallback does not block adding places later")
+        self.assertEqual(result["fallback"], [{"list_name": "oblast", "name": "not_listed", "label": ["Моєї області немає у списку"]}])
+        self.assertEqual(result["relevant"], ["", "${oblast} != 'not_listed'", "${oblast} != 'not_listed'",
+                                              "${oblast} != 'not_listed'", "${oblast} = 'not_listed'", ""])
+
     def test_places_work_from_pasted_rows_when_the_directory_cannot_be_downloaded(self):
         rows = ("oblast,UA46000000000026241,,Львівська область,область\\n"
                 "district,UA46060000000042587,UA46000000000026241,Львівський район,\\n"

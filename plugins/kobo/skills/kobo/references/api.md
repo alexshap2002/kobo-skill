@@ -198,7 +198,8 @@ window.kobo = (() => {
   // Puts the organisation's place directory into a form: the named places with their parents and everything
   // inside them, coded with KATOTTG. Changes `content` only when every place was found exactly once.
   // {add: true} keeps the place choices the form already has; {rows: '<csv lines>'} uses lines copied from the
-  // local geography.csv instead of downloading the directory.
+  // local geography.csv instead of downloading the directory. {notListed: true} adds the fallback «Моєї області
+  // немає у списку» with a text question in place of district, hromada and settlement (only on request).
   const GEO_URL = 'https://raw.githubusercontent.com/alexshap2002/kobo-skill/main/plugins/kobo/skills/kobo/references/geography.csv';
   const LEVELS = ['oblast', 'district', 'hromada', 'settlement'];
   const norm = (s) => String(s).toLowerCase().replace(/['`ʼ‘]/g, '’').replace(/\s+/g, ' ').trim();
@@ -210,7 +211,8 @@ window.kobo = (() => {
     return {rows, byCode: new Map(rows.map((x) => [x.code, x]))};
   };
   let whole = null;
-  kobo.places = async (places, content, {add = false, rows = null} = {}) => {
+  const NOT_LISTED = 'not_listed';
+  kobo.places = async (places, content, {add = false, rows = null, notListed = false} = {}) => {
     if (!rows && !whole) {
       let r;
       try {
@@ -223,7 +225,7 @@ window.kobo = (() => {
       whole = directory(await r.text());
     }
     const geo = rows ? directory(rows) : whole;
-    const own = (content.choices || []).filter((c) => LEVELS.includes(c.list_name));
+    const own = (content.choices || []).filter((c) => LEVELS.includes(c.list_name) && c.name !== NOT_LISTED);
     // Adding directory codes next to a form's home-made ones would show every place twice.
     // Directory codes are KATOTTG (UA + 17 digits) or the directory's own CDH_… ids for the districts of Kyiv and Sevastopol.
     if (add && (!own.length || own.some((c) => !/^(UA\d{17}|CDH_)/.test(c.name)))) return {ok: false, why: 'місця у формі не з довідника'};
@@ -266,7 +268,21 @@ window.kobo = (() => {
     const old = content.choices || [];
     const has = new Set(old.map((c) => c.list_name + '|' + c.name));
     const fresh = add ? choices.filter((c) => !has.has(c.list_name + '|' + c.name)) : choices;
-    content.choices = (add ? old : old.filter((c) => !LEVELS.includes(c.list_name))).concat(fresh);
+    content.choices = (add ? old : old.filter((c) => !LEVELS.includes(c.list_name) || c.name === NOT_LISTED)).concat(fresh);
+    if (notListed) {
+      if (!content.choices.some((c) => c.list_name === 'oblast' && c.name === NOT_LISTED)) {
+        content.choices.push({list_name: 'oblast', name: NOT_LISTED, label: Array(langs).fill('Моєї області немає у списку')});
+      }
+      const survey = content.survey || [];
+      for (const q of survey) {
+        if (['district', 'hromada', 'settlement'].includes(q.name)) q.relevant = "${oblast} != 'not_listed'";
+      }
+      const last = survey.map((q) => q.name).reduce((at, name, i) => (LEVELS.includes(name) ? i : at), -1);
+      if (last >= 0 && !survey.some((q) => q.name === 'place_not_listed')) {
+        survey.splice(last + 1, 0, {type: 'text', name: 'place_not_listed', required: true,
+          label: Array(langs).fill('Де саме? Область, громада, населений пункт'), relevant: "${oblast} = 'not_listed'"});
+      }
+    }
     const counts = {};
     for (const c of fresh) counts[c.list_name] = (counts[c.list_name] || 0) + 1;
     return {ok: true, counts};
@@ -380,7 +396,15 @@ return {status: r.status, uid: r.data.uid, project: (r.data.settings || {}).desc
    const g = await kobo.places(['Солонківська громада'], content, {rows});
    ```
    Так вставляй громаду чи кілька. Цілий район чи область цим способом не передавай: це тисячі рядків.
-7. **Нове місце у формі, де вже є відповіді.** Старих варіантів не замінюй (`SKILL.md`, «Захист», п. 3):
+7. **Запасний варіант «Моєї області немає у списку»** — лише на вимогу (`SKILL.md`, «Три шаблони форми»,
+   п. 5). Той самий виклик з `{notListed: true}`, після того як питання про місце вже є в `content.survey`:
+   ```
+   const g = await kobo.places(['Харківська область', 'Донецька область'], content, {notListed: true});
+   ```
+   В області з'являється останній варіант `not_listed`; район, громада й населений пункт тоді не питаються,
+   натомість з'являється текстове питання `place_not_listed` («Де саме? Область, громада, населений пункт»).
+   Наступні виклики `kobo.places`, зокрема з `{add: true}`, цей варіант зберігають.
+8. **Нове місце у формі, де вже є відповіді.** Старих варіантів не замінюй (`SKILL.md`, «Захист», п. 3):
    додай лише нові. Спершу копія форми (розділ 9), тоді на запасній сторінці (пункт 2):
    ```
    const path = '/api/v2/assets/<uid>/';
