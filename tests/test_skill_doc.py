@@ -168,6 +168,16 @@ class SkillDocTest(unittest.TestCase):
         self.assertNotIn("реєстрації на захід досить місця, дати народження і статі", gold)
         self.assertIn("standard-person.md", gold.split("## Що вважати відхиленням")[1].split("## Вміст")[0])
 
+    def test_named_registrations_go_to_person_and_age_is_not_a_free_name(self):
+        bronze = read(SKILL / "references/standard-bronze.md")
+        self.assertIn("це золота форма «людина» (`standard-person.md`)", bronze)
+        self.assertNotIn("це золота форма (`standard-gold.md`)", bronze)
+        for doc in (SKILL / "references").glob("*.md"):
+            self.assertNotRegex(read(doc), r"(реєстрац|поіменно)[^.]*золот\w* форм\w* \(`standard-gold\.md`\)", doc.name)
+        gold = read(SKILL / "references/standard-gold.md")
+        self.assertIn("`respondent_age`", gold)
+        self.assertNotIn("(`age`,", gold, "`age` is the name the person template reads")
+
     def test_skill_makes_a_registration_a_person_form_with_required_vulnerability(self):
         text = read(SKILL / "SKILL.md")
         self.assertIn("обов'язкова", text.split("Скільки питань брати")[1].split("**Місця")[0])
