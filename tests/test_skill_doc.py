@@ -41,7 +41,7 @@ class SkillDocTest(unittest.TestCase):
         return json.loads(blocks[0])
 
     def test_each_template_is_valid_form_content(self):
-        for kind, size in (("gold", 60), ("silver", 10), ("bronze", 44)):
+        for kind, size in (("gold", 60), ("person", 8), ("silver", 10), ("bronze", 44)):
             content = self.template(kind)
             survey, choices = content["survey"], content["choices"]
             self.assertEqual(len(survey), size, kind)
@@ -49,7 +49,7 @@ class SkillDocTest(unittest.TestCase):
             self.assertEqual(len(names), len(set(names)), "technical names are unique")
             lists = {c["list_name"] for c in choices}
             for i, q in enumerate(survey):
-                self.assertNotIn("group", q["type"], "template questions stay out of groups")
+                self.assertNotIn("group", q["type"], "the template JSON itself is flat")
                 if q["type"].startswith("select"):
                     self.assertIn(q["select_from_list_name"], lists, q["name"])
                 for col in ("label", "hint", "constraint_message"):
@@ -97,22 +97,82 @@ class SkillDocTest(unittest.TestCase):
         self.assertEqual(codes(self.template("silver"), "organization_type"), ["state", "cso"])
         self.assertEqual(codes(self.template("silver"), "cso_type"), ["ngo", "charitable", "religious", "other"])
 
-    def test_place_questions_are_the_same_in_all_three_templates(self):
+    def test_place_questions_are_the_same_in_all_four_templates(self):
         levels = ("oblast", "district", "hromada", "settlement")
         def place(kind):
             content = self.template(kind)
             return ([q for q in content["survey"] if q["name"] in levels],
                     [c for c in content["choices"] if c["list_name"] in levels])
-        self.assertEqual(place("silver"), place("gold"))
-        self.assertEqual(place("bronze"), place("gold"))
+        for kind in ("person", "silver", "bronze"):
+            self.assertEqual(place(kind), place("gold"), kind)
         # people pick places from a dropdown, not a long column of radio buttons
         self.assertEqual({q.get("appearance") for q in place("gold")[0]}, {"minimal"})
 
-    def test_skill_names_the_three_kinds_and_asks_which_one(self):
+    def test_skill_names_the_four_kinds_and_asks_which_one(self):
         text = read(SKILL / "SKILL.md")
-        for kind in ("Золотий — людина або домогосподарство", "Срібний — організація", "Бронзовий — масовий захід",
-                     "Яка це форма?", "Одна форма — один шаблон"):
+        for kind in ("Золотий — людина", "Золотий — домогосподарство", "Срібний — організація",
+                     "Бронзовий — масовий захід", "Яка це форма?", "Одна форма — один шаблон",
+                     "## Чотири шаблони форми", "`references/standard-person.md`"):
             self.assertIn(kind, text)
+        for stale in ("Три шаблони", "три шаблони", "трьох шаблонах", "Золотий — людина або домогосподарство"):
+            self.assertNotIn(stale, text)
+        question = text.split("Яка це форма?")[1].split("Якщо вид видно")[0]
+        for answer in ("людина", "домогосподарство", "організація", "масовий захід", "інша"):
+            self.assertIn(answer, question)
+        for doc in (SKILL / "references").glob("*.md"):
+            self.assertNotIn("Три шаблони", read(doc), doc.name)
+
+    def test_person_template_is_one_person_with_fixed_category_lists(self):
+        text = read(SKILL / "references/standard-person.md")
+        self.assertTrue(text.startswith("# Золотий шаблон — людина\n"))
+        content = self.template("person")
+        survey = content["survey"]
+        self.assertEqual([q["name"] for q in survey], ["oblast", "district", "hromada", "settlement",
+                                                       "date_of_birth", "gender", "vulnerability", "military_status"])
+        gold = {q["name"]: q for q in self.template("gold")["survey"]}
+        for q in survey[:6]:
+            self.assertEqual(q, gold[q["name"]], q["name"])
+        gold_choices = [c for c in self.template("gold")["choices"] if c["list_name"] in
+                        ("oblast", "district", "hromada", "settlement", "gender")]
+        self.assertEqual([c for c in content["choices"] if c["list_name"] in
+                          ("oblast", "district", "hromada", "settlement", "gender")], gold_choices)
+        codes = lambda name: [c["name"] for c in content["choices"] if c["list_name"] == name]
+        status = ["service_member", "veteran", "fallen_warrior", "missing_soldier", "captivity_soldier"]
+        self.assertEqual(codes("vulnerability_child"), ["idp", "disability", "special_educational_needs", "orphan",
+                                                        "large_family", "low_income_family",
+                                                        "military_veteran_family", "none"])
+        self.assertEqual(codes("vulnerability_adult"), ["idp", "disability", "military_veteran_family",
+                                                        "self_service_member", "self_veteran", "none", "prefer_not"])
+        self.assertEqual(codes("military_status_child"), status)
+        self.assertEqual(codes("military_status_adult"), status)
+        for c in content["choices"]:
+            self.assertFalse(set(c["name"]) <= {"_"}, "no code made only of underscores")
+        vulnerability, military = survey[6], survey[7]
+        self.assertEqual((vulnerability["type"], vulnerability["select_from_list_name"], vulnerability["required"]),
+                         ("select_multiple", "vulnerability_child", True))
+        self.assertEqual(vulnerability["constraint"],
+                         "not((selected(., 'none') or selected(., 'prefer_not')) and count-selected(.) > 1)")
+        self.assertIn("constraint_message", vulnerability)
+        self.assertEqual((military["type"], military["select_from_list_name"], military["required"]),
+                         ("select_multiple", "military_status_child", True))
+        self.assertEqual(military["relevant"], "selected(${vulnerability}, 'military_veteran_family')")
+        self.assertIn("select_from_list_name", text.split("## Вміст шаблону")[0], "the adult swap is explained")
+        self.assertIn("vulnerability_adult", text.split("## Вміст шаблону")[0])
+
+    def test_gold_silver_bronze_allow_plain_groups_like_the_hub_reads_them(self):
+        for kind in ("silver", "bronze"):
+            text = read(SKILL / f"references/standard-{kind}.md")
+            self.assertNotIn("не клади в групи", text, kind)
+            self.assertIn("begin_repeat", text, kind)
+        gold = read(SKILL / "references/standard-gold.md")
+        self.assertNotIn("реєстрації на захід досить місця, дати народження і статі", gold)
+        self.assertIn("standard-person.md", gold.split("## Що вважати відхиленням")[1].split("## Вміст")[0])
+
+    def test_skill_makes_a_registration_a_person_form_with_required_vulnerability(self):
+        text = read(SKILL / "SKILL.md")
+        self.assertIn("обов'язкова", text.split("Скільки питань брати")[1].split("**Місця")[0])
+        for check in ("Перевірка перед розгортанням", "count-selected", "`relevant`", "`required`"):
+            self.assertIn(check, text)
 
     def test_every_form_gets_the_same_consent_question(self):
         row = ('{"type": "acknowledge", "name": "consent", "label": ["Натискаючи тут, я даю згоду на обробку моїх '
@@ -142,7 +202,7 @@ class SkillDocTest(unittest.TestCase):
                 self.assertEqual(r["parent"], "")
             else:
                 self.assertEqual(by[r["parent"]]["level"], levels[levels.index(r["level"]) - 1], r)
-        for kind in ("gold", "silver", "bronze"):
+        for kind in ("gold", "person", "silver", "bronze"):
             for c in self.template(kind)["choices"]:
                 if c["list_name"] in levels:
                     self.assertEqual(by[c["name"]]["level"], c["list_name"], "the sample uses directory codes")
