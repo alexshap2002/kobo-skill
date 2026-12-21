@@ -34,13 +34,14 @@ class SkillDocTest(unittest.TestCase):
 
     def template(self, kind: str) -> dict:
         text = read(SKILL / f"references/standard-{kind}.md")
-        self.assertIn("2026-12-07-v5", text, "the template's version is named")
+        self.assertIn("2026-12-22-v6", text, "the template's version is named")
+        self.assertNotIn("2026-12-07-v5", text, "no stale version is left")
         blocks = re.findall(r"```json\n(.*?)```", text, re.S)
         self.assertEqual(len(blocks), 1)
         return json.loads(blocks[0])
 
     def test_each_template_is_valid_form_content(self):
-        for kind, size in (("gold", 59), ("silver", 10), ("bronze", 44)):
+        for kind, size in (("gold", 60), ("silver", 10), ("bronze", 44)):
             content = self.template(kind)
             survey, choices = content["survey"], content["choices"]
             self.assertEqual(len(survey), size, kind)
@@ -64,6 +65,17 @@ class SkillDocTest(unittest.TestCase):
                         self.assertIn(ref, names[:i], f"{kind}: {q['name']} refers to an earlier question")
             for c in choices:
                 self.assertEqual(len(c["label"]), len(content["translations"]), c["name"])
+
+    def test_gold_is_the_household_template_with_an_idp_flag(self):
+        text = read(SKILL / "references/standard-gold.md")
+        self.assertTrue(text.startswith("# Золотий шаблон — домогосподарство\n"))
+        survey = self.template("gold")["survey"]
+        names = [q["name"] for q in survey]
+        flag = survey[names.index("low_income") + 1]
+        self.assertEqual(flag, {"type": "select_one", "select_from_list_name": "yesno", "name": "idp_household",
+                                "label": ["Чи є в родині внутрішньо переміщені особи (ВПО)?"], "required": True})
+        self.assertEqual(names[-1], "idp_household")
+        self.assertIn("`idp_household`", text.split("## Правила")[0], "the summary table names it")
 
     def test_silver_and_bronze_use_the_dashboard_column_names(self):
         place = ["oblast", "district", "hromada", "settlement"]
