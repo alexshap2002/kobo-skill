@@ -122,6 +122,17 @@ class SkillDocTest(unittest.TestCase):
         for doc in (SKILL / "references").glob("*.md"):
             self.assertNotIn("Три шаблони", read(doc), doc.name)
 
+    def test_household_subgroups_cannot_exceed_their_group(self):
+        """The hub rejects a whole family when a subgroup is larger than its group."""
+        totals = ("boys_0_17", "girls_0_17", "men_18_59", "women_18_59", "men_60_plus", "women_60_plus")
+        checked = 0
+        for q in self.template("gold")["survey"]:
+            total = next((x for x in totals if q["name"].endswith("_" + x)), None)
+            if total:
+                self.assertEqual(q["constraint"], ". >= 0 and . <= ${%s}" % total, q["name"])
+                checked += 1
+        self.assertEqual(checked, 44)
+
     def test_person_template_is_one_person_with_fixed_category_lists(self):
         text = read(SKILL / "references/standard-person.md")
         self.assertTrue(text.startswith("# Золотий шаблон — людина\n"))
