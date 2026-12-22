@@ -225,6 +225,25 @@ class SkillDocTest(unittest.TestCase):
         for kind in ("bronze", "silver"):
             self.assertIn("жодного із золотих", read(SKILL / f"references/standard-{kind}.md"))
 
+    def test_round_two_fixes(self):
+        skill = read(SKILL / "SKILL.md")
+        check = skill.split("**Перевірка перед розгортанням")[1].split("## Довідки")[0]
+        # N1: items 1-6 are scoped to «людина»; household and silver/bronze have their own lines
+        self.assertIn("Для форми «людина»", check)
+        self.assertIn("Для форми «домогосподарство»", check)
+        self.assertIn("Срібну й бронзову форму звіряй із власним файлом", check)
+        self.assertNotIn("\n7. ", check)
+        person_items = check.split("Для форми «людина»")[1].split("Для форми «домогосподарство»")[0]
+        self.assertEqual(re.findall(r"^(\d)\. ", person_items, re.M), list("123456"))
+        # N3: an «інша» form points choice_filter at its own names
+        self.assertIn("${respondent_oblast}", skill)
+        # N4-N6: one message, no camp_session anywhere, grammar
+        gold = read(SKILL / "references/standard-gold.md")
+        self.assertNotIn("camp_session", gold)
+        self.assertIn("event_place", gold)
+        self.assertNotIn("Цей варіант", read(SKILL / "references/standard-person.md"))
+        self.assertNotIn("в бронзову", read(SKILL / "references/standard-bronze.md"))
+
     def test_every_form_gets_the_same_consent_question(self):
         row = ('{"type": "acknowledge", "name": "consent", "label": ["Натискаючи тут, я даю згоду на обробку моїх '
                'персональних даних"], "required": true}')

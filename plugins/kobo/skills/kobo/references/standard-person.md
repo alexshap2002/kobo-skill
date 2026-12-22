@@ -17,7 +17,8 @@
 ## Правила
 
 1. Можна взяти всі питання шаблону або частину, але кожне — без змін: та сама технічна назва, тип,
-   список і коди варіантів. Копіюй рядки з вмісту нижче як є. Єдиний виняток — два питання про категорії:
+   список і коди варіантів. Копіюй рядки з вмісту нижче як є. Обов'язкові питання (правила 4 і 5: місце,
+   `gender`, дата народження чи вік, `vulnerability`) сильніші за це правило: частину їх не пропускай. Єдиний виняток — два питання про категорії:
    їхній список і підпис залежать від того, кого питають (правило 6).
 2. Місце — усі чотири рівні разом, ті самі рядки, що в золотому шаблоні «домогосподарство». Місця беруться
    лише з довідника `geography.csv`: код кожного місця — КАТОТТГ, назва — українською, як у довіднику. Списки
@@ -117,7 +118,7 @@
     {"type": "select_one", "select_from_list_name": "settlement", "name": "settlement", "label": ["Населений пункт"], "required": true, "appearance": "minimal", "choice_filter": "hromada=${hromada}"},
     {"type": "date", "name": "date_of_birth", "label": ["Дата народження"], "required": true},
     {"type": "select_one", "select_from_list_name": "gender", "name": "gender", "label": ["Стать"], "required": true},
-    {"type": "select_multiple", "select_from_list_name": "vulnerability_child", "name": "vulnerability", "label": ["До яких категорій належить дитина?"], "required": true, "constraint": "not((selected(., 'none') or selected(., 'prefer_not')) and count-selected(.) > 1)", "constraint_message": ["Цей варіант не поєднується з іншими: зніміть інші позначки або виберіть лише його."]},
+    {"type": "select_multiple", "select_from_list_name": "vulnerability_child", "name": "vulnerability", "label": ["До яких категорій належить дитина?"], "required": true, "constraint": "not((selected(., 'none') or selected(., 'prefer_not')) and count-selected(.) > 1)", "constraint_message": ["Варіант «жодна з категорій» чи «не бажаю відповідати» не поєднується з іншими: зніміть інші позначки."]},
     {"type": "select_multiple", "select_from_list_name": "military_status_child", "name": "military_status", "label": ["Уточніть, будь ласка, до якої саме категорії належить дитина"], "relevant": "selected(${vulnerability}, 'military_veteran_family')", "required": true}
   ],
   "choices": [
