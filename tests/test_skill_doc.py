@@ -184,6 +184,47 @@ class SkillDocTest(unittest.TestCase):
         for check in ("Перевірка перед розгортанням", "count-selected", "`relevant`", "`required`"):
             self.assertIn(check, text)
 
+    def test_final_review_fixes(self):
+        person = read(SKILL / "references/standard-person.md")
+        skill = read(SKILL / "SKILL.md")
+        counters = ("boys_0_17", "girls_0_17", "men_18_59", "women_18_59", "men_60_plus", "women_60_plus")
+        # T12b: a copyable `age` row, either date_of_birth or age
+        row = re.search(r"## Рядок `age`.*?```\n(\{.*?\})\n```", person, re.S)
+        self.assertIsNotNone(row)
+        age = json.loads(row.group(1))
+        self.assertEqual((age["type"], age["name"], age["constraint"]),
+                         ("integer", "age", ". >= 0 and . <= 120"))
+        self.assertIn("не обома", person)
+        # I1: the pre-deploy check is for new forms and forms already on the template; rule 7 wins otherwise
+        check = skill.split("**Перевірка перед розгортанням")[1].split("## Довідки")[0]
+        self.assertIn("лише для нової форми", skill)
+        self.assertIn("правило 7 сильніше за правило 6", skill)
+        # I2: household forms always carry all six counters
+        for name in counters:
+            self.assertIn(name, check)
+            self.assertIn(name, read(SKILL / "references/standard-gold.md").split("## Що вважати")[0])
+        self.assertIn("| Респондент |", read(SKILL / "references/standard-gold.md"))
+        # I3: a person form always has the place questions and gender, also with `age`
+        for name in ("oblast", "district", "hromada", "settlement", "gender"):
+            self.assertIn(name, check)
+        self.assertIn("**завжди** має чотири питання про місце", person)
+        # I4: an «інша» form uses its own names
+        other = skill.split("**Інша форма**")[1].split("1. **Спершу")[0]
+        for name in ("respondent_birth_date", "date_of_birth", "vulnerability", "oblast"):
+            self.assertIn(name, other)
+        # M1: only `event_place` builds events, the date goes into the option label
+        self.assertNotIn("camp_session", person)
+        self.assertNotIn("необов'язков", person)
+        self.assertIn("Табір, 15.07", person)
+        # M2/M4: one message that fits every list; one gender wording
+        self.assertNotIn('\\"Жодна\\"', person)
+        self.assertNotIn("загиблого / загиблої", person)
+        # M3: no repeat group for several children
+        self.assertIn("Повторюваної групи (`begin_repeat`) для дітей не\n    роби", person)
+        # M6
+        for kind in ("bronze", "silver"):
+            self.assertIn("жодного із золотих", read(SKILL / f"references/standard-{kind}.md"))
+
     def test_every_form_gets_the_same_consent_question(self):
         row = ('{"type": "acknowledge", "name": "consent", "label": ["Натискаючи тут, я даю згоду на обробку моїх '
                'персональних даних"], "required": true}')
